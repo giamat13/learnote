@@ -1,13 +1,17 @@
 (() => {
 'use strict';
 
-const VER = '1.0.0';
+const VER = '1.1.0';
 
 /* ============ music model ============ */
 const NAMES = ['דו', 'רה', 'מי', 'פה', 'סול', 'לה', 'סי'];
 const LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
 const SEMI = [0, 2, 4, 5, 7, 9, 11];
 // d = diatonic index = octave*7 + letter (C=0). bd = bottom staff line.
+// High-notes mode (saxophone, flute, violin...): the treble clef goes up to F6 and the notes above the staff open first.
+let HIGH = false;
+const TREBLE_PATH = [32, 30, 38, 34, 36, 31, 33, 35, 37, 29, 39, 28, 40, 27, 26];
+const TREBLE_HIGH = [32, 30, 38, 34, 36, 31, 33, 35, 37, 39, 40, 41, 42, 43, 44, 45, 29, 28, 27, 26];
 const CL = {
   bass: {
     name: 'מפתח פה (בס)', short: 'פה', bd: 18, min: 14, max: 30,
@@ -15,17 +19,30 @@ const CL = {
     lines: 'סול · סי · רה · פה · לה', spaces: 'לה · דו · מי · סול', hand: 'בפסנתר: יד שמאל',
   },
   treble: {
-    name: 'מפתח סול', short: 'סול', bd: 30, min: 26, max: 40,
-    path: [32, 30, 38, 34, 36, 31, 33, 35, 37, 29, 39, 28, 40, 27, 26],
+    name: 'מפתח סול', short: 'סול', bd: 30, min: 26,
+    get max() { return HIGH ? 45 : 40; },
+    get path() { return HIGH ? TREBLE_HIGH : TREBLE_PATH; },
     lines: 'מי · סול · סי · רה · פה', spaces: 'פה · לה · דו · מי', hand: 'בפסנתר: יד ימין',
   },
 };
-const letterOf = (d) => ((d % 7) + 7) % 7;
-const octaveOf = (d) => Math.floor(d / 7);
-const midiOf = (d) => 12 * (octaveOf(d) + 1) + SEMI[letterOf(d)];
+/* A note is a code: the staff position d, plus 100 x the accidental written before it
+   (0 none, 1 sharp, 2 flat, 3 natural sign). A natural sign changes nothing: it is there to confuse. */
+const ACC = [
+  { k: 'sharp', sign: '♯', name: 'דיאז', pl: 'דיאזים', semi: 1, ans: 1 },
+  { k: 'flat', sign: '♭', name: 'במול', pl: 'במולים', semi: -1, ans: -1 },
+  { k: 'nat', sign: '♮', name: 'בקר', pl: 'בקרים', semi: 0, ans: 0 },
+];
+const posOf = (d) => d % 100;
+const accOf = (d) => Math.floor(d / 100); // 0 none, 1..3 = ACC[accOf - 1]
+const accSemi = (d) => (accOf(d) ? ACC[accOf(d) - 1].semi : 0);
+const accAns = (d) => (accOf(d) ? ACC[accOf(d) - 1].ans : 0); // the accidental the answer needs: 1 sharp, -1 flat, 0 none
+const letterOf = (d) => ((posOf(d) % 7) + 7) % 7;
+const octaveOf = (d) => Math.floor(posOf(d) / 7);
+const midiOf = (d) => 12 * (octaveOf(d) + 1) + SEMI[letterOf(d)] + accSemi(d);
 const freqOf = (m) => 440 * Math.pow(2, (m - 69) / 12);
-const nm = (d) => NAMES[letterOf(d)];
-const sci = (d) => LETTERS[letterOf(d)] + octaveOf(d);
+const nm = (d) => NAMES[letterOf(d)] + (accOf(d) ? ' ' + ACC[accOf(d) - 1].name : '');
+const sci = (d) => LETTERS[letterOf(d)] + (accOf(d) ? ACC[accOf(d) - 1].sign : '') + octaveOf(d);
+const ansName = (letter, a) => NAMES[letter] + (a === 1 ? ' דיאז' : a === -1 ? ' במול' : '');
 const ON_STAFF = 9, EXT_PCT = 0.9, EXT_MIN = 3; // notes on the staff; accuracy needed; min answers per note
 const rangeOf = (clef, ext) => {
   const c = CL[clef]; const lo = ext ? c.min : c.bd, hi = ext ? c.max : c.bd + 8;
@@ -36,7 +53,9 @@ const rangeOf = (clef, ext) => {
 const KEY = 'learnote.v1';
 const DEF = () => ({
   clef: 'bass',
-  settings: { sound: true, autoplay: false, analytics: true, hints: true, letters: false, range: 'extended', speed: 3, qtime: 0 },
+  // accSharp / accFlat / accNat: 'path' (open when the learning path gets there), 'on' (now), 'off'
+  settings: { sound: true, autoplay: false, analytics: true, hints: true, letters: false, range: 'extended', speed: 3, qtime: 0, accSharp: 'path', accFlat: 'path', accNat: 'path', high: false },
+  accOpen: { bass: 0, treble: 0 }, // accidental stages the path has opened, in order: sharps, flats, naturals
   badges: {},
   path: { bass: { n: 1, pts: 0, done: false }, treble: { n: 1, pts: 0, done: false } },
   stats: { bass: {}, treble: {} },
@@ -55,17 +74,24 @@ const merge = (a, b) => {
   }
   return a;
 };
+// keep the path inside the notes that exist (older saves had ledger notes mixed into the path; the
+// high-notes setting changes the treble path): hold it at the open notes until the 90% gate is passed
+function clampPath(d) {
+  for (const c of ['bass', 'treble']) {
+    const len = CL[c].path.length;
+    d.ext[c] = d.ext[c] === true ? 1 : Math.max(0, Math.min(Number(d.ext[c]) || 0, len - ON_STAFF));
+    const lim = ON_STAFF + d.ext[c];
+    if (d.path[c].n > lim) { d.path[c].n = lim; d.path[c].pts = 0; }
+    d.path[c].done = d.path[c].n >= len;
+  }
+}
 const load = () => {
   try {
     const j = JSON.parse(localStorage.getItem(KEY));
     if (j) {
       const d = merge(DEF(), j);
-      // older saves had ledger notes mixed into the path: hold them at the staff notes until the 90% gate is passed
-      for (const c of ['bass', 'treble']) {
-        d.ext[c] = d.ext[c] === true ? 1 : Math.max(0, Math.min(Number(d.ext[c]) || 0, CL[c].path.length - ON_STAFF));
-        const lim = ON_STAFF + d.ext[c];
-        if (d.path[c].n > lim) { d.path[c].n = lim; d.path[c].pts = 0; d.path[c].done = false; }
-      }
+      HIGH = !!d.settings.high;
+      clampPath(d);
       return d;
     }
   } catch (e) {}
@@ -251,6 +277,41 @@ function checkExt(clef) {
   toast(`🔓 נפתח תו חדש מחוץ לחמשה (${CL[clef].short})`);
 }
 
+/* ============ accidentals: sharps, flats, naturals ============
+   Each has its own setting. 'path' (default): opens as a stage of the learning path, after every note of the clef
+   is open and at 90%, in the order sharps -> flats -> naturals. 'on': in practice now. 'off': never. */
+const ACC_SET = ['accSharp', 'accFlat', 'accNat'];
+const accMode = (i) => S.settings[ACC_SET[i]] || 'path';
+const accOpenN = (clef) => Number((S.accOpen || {})[clef]) || 0;
+const accOn = (i, clef) => accMode(i) === 'on' || (accMode(i) === 'path' && accOpenN(clef) > i);
+const accTypes = (clef) => [0, 1, 2].filter((i) => accOn(i, clef));
+const accAny = () => clefsShown().some((c) => accTypes(c).length > 0);
+// the notes of a pool plus their sharp / flat / natural versions that are switched on
+const withAcc = (clef, pool) => {
+  const t = accTypes(clef), plain = pool.filter((d) => !accOf(d));
+  return t.length ? plain.concat(...t.map((i) => plain.map((d) => d + (i + 1) * 100))) : plain;
+};
+// the path's next stage: open notes plus every accidental already on, 7 letters each answered >= 3 times, 90% on average
+function accMastery(clef) {
+  const items = openNotes(clef).map((d) => S.stats[clef][d]);
+  for (const i of accTypes(clef)) for (let L = 0; L < 7; L++) {
+    const agg = { n: 0, ok: 0, e: 0, w: 0 };
+    for (const [k, x] of Object.entries(S.stats[clef])) if (accOf(+k) === i + 1 && letterOf(+k) === L) { agg.n += x.n; agg.ok += x.ok; agg.e += (x.e == null ? x.ok / x.n : x.e) * x.n; }
+    items.push(agg.n ? { n: agg.n, ok: agg.ok, e: agg.e / agg.n } : null);
+  }
+  let sum = 0, seen = 0;
+  for (const x of items) if (x && x.n >= EXT_MIN) { seen++; sum += (x.ok / x.n + (x.e == null ? x.ok / x.n : x.e)) / 2; }
+  const avg = sum / items.length;
+  return { seen, total: items.length, pct: Math.round(avg * 100), ready: seen === items.length && avg >= EXT_PCT };
+}
+const accReady = (clef) => S.path[clef].done && extFull(clef);
+function checkAcc(clef) {
+  const n = accOpenN(clef);
+  if (n >= ACC.length || !accReady(clef) || !accMastery(clef).ready) return;
+  S.accOpen[clef] = n + 1; track('acc_unlocked', { clef, type: ACC[n].k });
+  if (accMode(n) === 'path') toast(`🔓 נפתחו ${ACC[n].pl} ${ACC[n].sign} (${CL[clef].short})`);
+}
+
 /* ============ staff drawing ============ */
 const BY = 150, GAP = 16, STEP = 8; // bottom line y, line gap, half-gap
 const GL = {
@@ -265,8 +326,8 @@ const clefGlyph = (clef) => {
 };
 const noteSVG = (clef, it) => {
   const bd = CL[clef].bd, Y = (d) => BY - (d - bd) * STEP;
-  const { d, x } = it, y = Y(d);
-  let g = '';
+  const { x } = it, d = posOf(it.d), y = Y(d);
+  let g = accSVG(accOf(it.d), x - 25, y);
   const led = (yy) => `<line class="sl" x1="${x - 17}" x2="${x + 17}" y1="${yy}" y2="${yy}"/>`;
   for (let k = bd - 2; k >= d; k -= 2) g += led(Y(k));
   for (let k = bd + 10; k <= d; k += 2) g += led(Y(k));
@@ -278,8 +339,16 @@ const noteSVG = (clef, it) => {
   }
   if (it.label) g += `<text class="lb" x="${x}" y="${it.ly || 214}" text-anchor="middle">${it.label}</text>`;
   const tap = it.tap ? `<rect class="tapzone" x="${x - 22}" y="${y - 18}" width="44" height="36"/>` : '';
-  return `<g class="n ${it.cls || ''}"${it.id ? ` id="${it.id}"` : ''}${it.tap ? ` data-tone="${d}"` : ''}>${tap}${g}</g>`;
+  return `<g class="n ${it.cls || ''}"${it.id ? ` id="${it.id}"` : ''}${it.tap ? ` data-tone="${it.d}"` : ''}>${tap}${g}</g>`;
 };
+// sharp / flat / natural sign, centred on (x, y) = the note's line or space
+function accSVG(a, x, y) {
+  if (!a) return '';
+  const L = (x1, y1, x2, y2, c) => `<line class="${c}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+  if (a === 1) return L(x - 3, y - 13, x - 3, y + 15, 'ac') + L(x + 3, y - 15, x + 3, y + 13, 'ac') + L(x - 7, y - 3, x + 7, y - 7, 'acb') + L(x - 7, y + 7, x + 7, y + 3, 'acb');
+  if (a === 2) return L(x - 4, y - 22, x - 4, y + 6, 'ac') + `<path class="acf" d="M${x - 4} ${y + 6} C${x + 9} ${y - 1} ${x + 8} ${y - 9} ${x - 4} ${y - 3}"/>`;
+  return L(x - 4, y - 16, x - 4, y + 6, 'ac') + L(x + 4, y - 6, x + 4, y + 16, 'ac') + L(x - 4, y - 2, x + 4, y - 5, 'acb') + L(x - 4, y + 6, x + 4, y + 3, 'acb');
+}
 const staffSVG = (clef, items, o = {}) => {
   const W = o.vb ? o.vb[2] : 400, H = o.h || 224, bd = CL[clef].bd, Y = (d) => BY - (d - bd) * STEP;
   const vb = o.vb || [0, 0, W, H];
@@ -374,6 +443,15 @@ function weakNotes(limit = 3) {
   return rows.filter((r) => r.a < 0.85).sort((a, b) => a.a - b.a).slice(0, limit);
 }
 
+// home card: which accidentals are in practice, and how close the path's next accidental stage is
+function accGate(c) {
+  const on = accTypes(c).map((i) => ACC[i].pl + ' ' + ACC[i].sign);
+  const n = accOpenN(c), now = on.length ? `<br><small>🎵 בתרגול: ${on.join(' · ')}</small>` : '';
+  if (n >= ACC.length || !accReady(c)) return now;
+  const m = accMastery(c);
+  return `${now}<div style="margin-top:8px"><small>🔒 ${ACC[n].pl} ${ACC[n].sign} ייפתחו ב-90% על כל התווים הפתוחים · עכשיו ${m.pct}%${m.seen < m.total ? ` · ${m.seen}/${m.total} תורגלו` : ''}${accMode(n) !== 'path' ? ' (בהגדרות: ' + (accMode(n) === 'on' ? 'כבר פעיל' : 'כבוי') + ')' : ''}</small><div class="bar" style="margin:6px 0 0"><i style="width:${Math.min(100, Math.round(m.pct / EXT_PCT))}%"></i></div></div>`;
+}
+
 function homeHTML() {
   const seg = [['bass', 'מפתח פה (בס)'], ['treble', 'מפתח סול'], ['both', 'שניהם']]
     .map(([k, t]) => `<button class="${S.clef === k ? 'on' : ''}" data-act="clef" data-v="${k}">${t}</button>`).join('');
@@ -381,8 +459,8 @@ function homeHTML() {
     const n = S.path[c].n, len = CL[c].path.length;
     const chips = CL[c].path.map((d, i) => `<span class="chip ${i < n ? 'on' : ''}">${i < n ? nm(d) : '·'}</span>`).join('');
     const m = staffMastery(c);
-    const gate = extFull(c) ? '<small>🔓 כל התווים מחוץ לחמשה פתוחים</small>'
-      : `<div style="margin-top:8px"><small>🔒 ${extOpen(c) ? 'התו הבא מחוץ לחמשה' : 'תווים מחוץ לחמשה'} ${extOpen(c) ? 'ייפתח' : 'ייפתחו'} ב-90% על כל התווים הפתוחים · עכשיו ${m.pct}%${m.seen < m.total ? ` · ${m.seen}/${m.total} תווים תורגלו` : ''}</small><div class="bar" style="margin:6px 0 0"><i style="width:${Math.min(100, Math.round(m.pct / EXT_PCT / 100 * 100))}%"></i></div></div>`;
+    const gate = extFull(c) ? '<small>🔓 כל התווים מחוץ לחמשה פתוחים</small>' + accGate(c)
+      : `<div style="margin-top:8px"><small>🔒 ${extOpen(c) ? 'התו הבא מחוץ לחמשה' : 'תווים מחוץ לחמשה'} ${extOpen(c) ? 'ייפתח' : 'ייפתחו'} ב-90% על כל התווים הפתוחים · עכשיו ${m.pct}%${m.seen < m.total ? ` · ${m.seen}/${m.total} תווים תורגלו` : ''}</small><div class="bar" style="margin:6px 0 0"><i style="width:${Math.min(100, Math.round(m.pct / EXT_PCT / 100 * 100))}%"></i></div></div>${accGate(c)}`;
     return `<div class="card"><b>${CL[c].name}</b> <small>· ${n} מתוך ${len} תווים פתוחים</small><div class="chips">${chips}</div>${gate}</div>`;
   }).join('');
   const acc = S.totals.answers ? Math.round((S.totals.correct / S.totals.answers) * 100) : 0;
@@ -422,12 +500,15 @@ function homeHTML() {
 function legendHTML(c) {
   const C = CL[c], PER = 6, ds = [];
   for (let d = C.min; d <= C.max; d++) ds.push(d);
+  // the accidentals in practice, one octave of each on the staff, under the plain notes
+  const groups = [ds].concat(accTypes(c).map((i) => [0, 1, 2, 3, 4, 5, 6].map((k) => C.bd + 1 + k + (i + 1) * 100)));
   const rows = [];
-  for (let i = 0; i < ds.length; i += PER) rows.push(ds.slice(i, i + PER));
+  for (const g of groups) { const per = accOf(g[0]) ? 7 : PER; for (let i = 0; i < g.length; i += per) rows.push(g.slice(i, i + per)); }
   const svgs = rows.map((r) => {
     const items = r.map((d, i) => {
-      const x = 110 + i * 52;
-      return { d, x, tap: true, cls: d >= C.bd && d <= C.bd + 8 ? '' : 'ext', label: `${nm(d)}<tspan class="lb2" x="${x}" dy="14">${sci(d)}</tspan>`, ly: 214 };
+      const x = accOf(d) ? 108 + i * 46 : 110 + i * 52;
+      const name = accOf(d) ? NAMES[letterOf(d)] + ACC[accOf(d) - 1].sign : nm(d);
+      return { d, x, tap: true, cls: posOf(d) >= C.bd && posOf(d) <= C.bd + 8 ? '' : 'ext', label: `${name}<tspan class="lb2" x="${x}" dy="14">${sci(d)}</tspan>`, ly: 214 };
     });
     return `<div class="stage">${staffSVG(c, items, { vb: [0, 0, 400, 240] })}</div>`;
   }).join('');
@@ -557,7 +638,8 @@ function statsHTML() {
   const tabs = shown.length > 1
     ? `<div class="tabs">${shown.map((c) => `<button class="ghost ${statsTab === c ? 'on' : ''}" data-act="stab" data-v="${c}">${CL[c].name}</button>`).join('')}</div>` : '';
   const c = statsTab, st = S.stats[c];
-  const rows = CL[c].path.map((d) => ({ d, s: st[d] || { n: 0, ok: 0, t: 0 } }));
+  const accRows = Object.keys(st).map(Number).filter((d) => accOf(d)).sort((a, b) => accOf(a) - accOf(b) || a - b);
+  const rows = CL[c].path.concat(accRows).map((d) => ({ d, s: st[d] || { n: 0, ok: 0, t: 0 } }));
   const bar = (r) => {
     const acc = r.s.n ? r.s.ok / r.s.n : 0;
     const col = !r.s.n ? 'var(--line)' : acc >= 0.85 ? 'var(--ok)' : acc >= 0.6 ? 'var(--warm)' : 'var(--bad)';
@@ -593,6 +675,9 @@ function settingsHTML() {
     <label class="row"><span>טווח תווים בספרינט, תרגול ו"מצא"<small>קווי עזר נפתחים אחרי 90% הצלחה בתווי החמשה</small></span><select data-set="range">
       <option value="staff" ${S.settings.range === 'staff' ? 'selected' : ''}>בתוך החמשה בלבד</option>
       <option value="extended" ${S.settings.range === 'extended' ? 'selected' : ''}>כולל קווי עזר</option></select></label>
+    ${sw('high', '🎷 תווים גבוהים', 'לסקסופון, חליל, כינור וכלים שמנגנים בעיקר גבוה: מפתח סול עולה עד פה (F6), והתווים שמעל החמשה נפתחים ראשונים')}
+    ${ACC.map((a, i) => `<label class="row"><span>${a.sign} ${a.pl}<small>${i === 2 ? 'סימן ביטול לפני תו רגיל. נקרא כרגיל, נועד לבלבל' : `התשובה: שם התו + ${a.name}`}</small></span><select data-set="${ACC_SET[i]}">
+      ${[['path', 'לפי המסלול (ברירת מחדל)'],['on', 'פעיל עכשיו'], ['off', 'כבוי']].map(([v, t]) => `<option value="${v}" ${accMode(i) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}
     <label class="row"><span>קצב פתיחת תווים במסלול<small>כמה נכונות נדרשות לפתוח תו חדש</small></span><select data-set="speed">
       <option value="1" ${needPts() === 1 ? 'selected' : ''}>מהיר: תשובה אחת</option>
       <option value="3" ${needPts() === 3 ? 'selected' : ''}>רגיל: 2 מהירות או 3 רגילות</option>
@@ -661,7 +746,9 @@ function startGame(mode) {
 
 function gameHTML() {
   const m = G.mode;
-  const pad = m === 'locate' ? '' : `<div class="pad" dir="ltr">${NAMES.map((n, i) => `<button data-act="ans" data-v="${i}"><b>${n}</b>${S.settings.letters ? `<small>${LETTERS[i]}</small>` : ''}</button>`).join('')}</div>`;
+  // with sharps / flats in practice: pick the sign first (optional), then the note name
+  const accRow = m !== 'locate' && accAny() ? `<div class="accrow" dir="ltr">${[[-1, '♭', 'במול'], [0, '♮', 'רגיל'], [1, '♯', 'דיאז']].map(([v, s, t]) => `<button data-act="acc" data-v="${v}" class="${v === 0 ? 'on' : ''}"><b>${s}</b>${t}</button>`).join('')}</div>` : '';
+  const pad = m === 'locate' ? '' : `${accRow}<div class="pad" dir="ltr">${NAMES.map((n, i) => `<button data-act="ans" data-v="${i}"><b>${n}</b>${S.settings.letters ? `<small>${LETTERS[i]}</small>` : ''}</button>`).join('')}</div>`;
   const hint = S.settings.hints && m !== 'sprint' ? '<button class="ghost hint" data-act="hint">💡 רמז</button>' : '';
   return `<div class="gtop"><button class="ghost" data-act="home">‹ יציאה</button><div class="hud"><span id="h-time">⏱ 0.0</span><span id="h-streak">🔥 0</span><span id="h-score">⭐ 0</span></div></div>
     <div class="bar"><i id="bar"></i></div>
@@ -673,10 +760,11 @@ function gameHTML() {
     ${pad}${hint}`;
 }
 
-const poolFor = (mode, clef) => {
+const poolFor = (mode, clef) => (mode === 'locate' ? rangeFor(clef) : mode === 'weak' ? basePool(mode, clef) : withAcc(clef, basePool(mode, clef)));
+const basePool = (mode, clef) => {
   if (mode === 'path') return CL[clef].path.slice(0, S.path[clef].n);
   if (mode === 'weak') { // the unlocked notes that are weakest (low accuracy, slow, or barely practised)
-    const un = CL[clef].path.slice(0, S.path[clef].n), st = S.stats[clef];
+    const un = withAcc(clef, CL[clef].path.slice(0, S.path[clef].n)), st = S.stats[clef];
     const sc = (d) => { const x = st[d]; return !x || x.n < 3 ? 0.5 : (x.ok / x.n + (x.e == null ? x.ok / x.n : x.e)) / 2 - Math.min(x.ok ? x.t / x.ok : 6000, 8000) / 40000; };
     return un.slice().sort((a, b) => sc(a) - sc(b)).slice(0, Math.max(2, Math.ceil(un.length / 2)));
   }
@@ -700,6 +788,7 @@ function pickNote(clef, pool, prev, boost) {
       if (s.lw && now - s.lw < 864e5) w += 1.5 * (1 - (now - s.lw) / 864e5); // missed in the last day
     }
     if (G && G.recent && G.recent.includes(d)) w *= 0.25; // avoid bouncing between the same two or three notes
+    if (accOf(d)) w *= 0.6; // plain notes stay common even with three kinds of accidentals in the pool
     return d === boost ? w * 2.5 : w;
   });
   let r = Math.random() * ws.reduce((a, b) => a + b, 0);
@@ -711,7 +800,7 @@ function nextQ() {
   if (!G || G.over) return;
   G.locked = false; G.hinted = false;
   $('ok').hidden = true; $('next').hidden = true; $('next').textContent = 'המשך ›'; $('msg').textContent = ''; $('msg').className = 'msg';
-  document.querySelectorAll('.pad button').forEach((b) => b.className = '');
+  document.querySelectorAll('.pad button').forEach((b) => b.className = ''); setAcc(0);
   G.qn = (G.qn || 0) + 1;
   // spaced review: a note answered wrong comes back 2-4 questions later, in the same kind of exercise
   const due = G.retry == null && (G.rev || []).find((r) => r.at <= G.qn);
@@ -722,12 +811,14 @@ function nextQ() {
   const asLoc = G.mode === 'locate' || (mixed && pn > 1 && (G.retry != null ? G.retryLoc : due ? due.loc : Math.random() < (G.mode === 'weak' ? 0.5 : 0.35)));
   const padEl = document.querySelector('.pad'); if (padEl) padEl.style.display = asLoc ? 'none' : '';
   const hintEl = document.querySelector('.hint'); if (hintEl) hintEl.style.display = asLoc ? 'none' : '';
+  const accEl = document.querySelector('.accrow'); if (accEl) accEl.style.display = asLoc ? 'none' : '';
   const boost = G.mode === 'path' && pn > 1 ? CL[clef].path[pn - 1] : -1;
   const chosen = G.retry != null ? G.retry : due ? due.d : null;
   const rv = !!due, rs = due ? due.stage || 0 : -1, rd = due ? due.d : null;
   if (asLoc) {
-    const pool = G.mode === 'locate' ? rangeFor(clef) : poolFor(G.mode, clef);
-    const d = chosen != null ? chosen : pickNote(clef, pool, G.prev, boost);
+    // finding a note on the staff is about its line or space: always a plain note
+    const pool = (G.mode === 'locate' ? rangeFor(clef) : poolFor(G.mode, clef)).filter((x) => !accOf(x));
+    const d = chosen != null ? posOf(chosen) : pickNote(clef, pool, G.prev, boost);
     G.prev = d;
     G.q = { clef, loc: true, rev: rv, rs, rd, tgt: d, target: letterOf(d), placed: null, pending: null, reveal: [] };
   } else if (G.mode === 'chain' || (G.mode === 'path' && pn >= 3 && chosen == null && Math.random() < 0.2)) {
@@ -778,7 +869,7 @@ function drawQ() {
   const items = q.notes.map((d, i) => ({
     d, x: x0 + i * step,
     cls: q.res[i] || (i === q.idx ? 'cur' : 'pend'),
-    label: q.res[i] ? nm(d) : '',
+    label: q.res[i] ? NAMES[letterOf(d)] + (accOf(d) ? ACC[accOf(d) - 1].sign : '') : '',
   }));
   $('stage').innerHTML = staffSVG(q.clef, items);
   if (G.mode === 'path') $('prompt').innerHTML = `${CL[q.clef].name} · תו ${S.path[q.clef].n} מתוך ${CL[q.clef].path.length}${gateLine(q.clef)}`;
@@ -800,6 +891,12 @@ function hud() {
 }
 
 const padBtn = (i) => document.querySelector(`.pad button[data-v="${i}"]`);
+const accBtn = (v) => document.querySelector(`.accrow button[data-v="${v}"]`);
+// the sign picked for the next answer: -1 flat, 0 none, 1 sharp (tapping the picked one again clears it)
+function setAcc(v) {
+  if (!G) return; G.acc = v;
+  document.querySelectorAll('.accrow button').forEach((b) => { b.className = Number(b.dataset.v) === v ? 'on' : ''; });
+}
 const msg = (t, cls) => { $('msg').textContent = t; $('msg').className = 'msg ' + (cls || ''); };
 
 // spaced review ladder: a missed note returns after ~3 questions, then ~8, then ~20 (each time it must be right to move up)
@@ -813,12 +910,13 @@ const reviewUp = (q, clef, d, loc) => { if (q.rs >= 0 && q.rd === d && q.rs < RE
 // the note the learner picked instead, in the same neighbourhood: shown soon after, so the two get told apart
 function contrast(clef, wrongD, chosenLetter) {
   const pool = poolFor(G.mode, clef); let best = null;
-  for (const x of pool) if (letterOf(x) === chosenLetter && x !== wrongD && (best == null || Math.abs(x - wrongD) < Math.abs(best - wrongD))) best = x;
+  const w = posOf(wrongD);
+  for (const x of pool) if (!accOf(x) && letterOf(x) === chosenLetter && x !== w && (best == null || Math.abs(x - w) < Math.abs(best - w))) best = x;
   if (best != null) review(clef, best, false, 0, 1);
 }
 // where the note sits, in words (counting lines from the bottom)
 function placeText(clef, d) {
-  const p = d - CL[clef].bd;
+  const p = posOf(d) - CL[clef].bd;
   if (p >= 0 && p <= 8) return p % 2 === 0 ? `על קו ${p / 2 + 1} (סופרים מלמטה)` : `ברווח בין קו ${(p + 1) / 2} לקו ${(p + 1) / 2 + 1}`;
   if (p < 0) return p % 2 === 0 ? 'על קו עזר מתחת לחמשה' : (p === -1 ? 'ברווח מתחת לחמשה' : 'ברווח בין קווי העזר מתחת לחמשה');
   return p % 2 === 0 ? 'על קו עזר מעל החמשה' : (p === 9 ? 'ברווח מעל החמשה' : 'ברווח בין קווי העזר מעל החמשה');
@@ -836,7 +934,7 @@ function record(clef, d, ok, ms) {
   const mk = (G && G.mode) || 'free', M = H.modes[mk] || (H.modes[mk] = { n: 0, ok: 0 });
   M.n++; if (ok) M.ok++;
   H.hours[new Date().getHours()]++;
-  checkExt(clef);
+  checkExt(clef); checkAcc(clef);
   if (ok && ms > 150 && (!H.fastest || ms < H.fastest.ms)) H.fastest = { ms: Math.round(ms), d, clef, day: dk };
   const ks = Object.keys(H.daily); if (ks.length > 400) ks.sort().slice(0, ks.length - 400).forEach((x) => delete H.daily[x]);
 }
@@ -846,7 +944,8 @@ function answer(i) {
   if (!G || G.locked || G.over || isLoc()) return;
   ac();
   const q = G.q, d = q.notes[q.idx], clef = q.clef;
-  const ok = letterOf(d) === i, ms = performance.now() - G.qStart, hinted = G.hinted;
+  const pick = G.acc || 0, need = accAns(d);
+  const ok = letterOf(d) === i && pick === need, ms = performance.now() - G.qStart, hinted = G.hinted;
   G.locked = true; G.answers++;
   record(clef, d, ok && !hinted, ms);
   track('answer', { mode: G.mode, clef, note: sci(d), correct: ok && !hinted, time_ms: Math.round(ms), hinted });
@@ -857,9 +956,13 @@ function answer(i) {
     const p = award(ms, hinted), mult = G.streak >= 5 ? ` · x${(1 + Math.min(2, Math.floor(G.streak / 5) * 0.5)).toFixed(1)}` : '';
     msg(hinted ? 'נכון (עם רמז, בלי נקודות)' : `${ms < 2000 ? 'מהיר! ⚡ ' : 'נכון! '}+${p}${mult}`, 'ok');
   } else {
-    G.streak = 0; review(clef, d, false); if (i >= 0) { bumpConf(clef, letterOf(d), i); contrast(clef, d, i); } if (btn) btn.classList.add('bad'); padBtn(letterOf(d)).classList.add('ok'); q.res[q.idx] = 'bad';
+    G.streak = 0; review(clef, d, false);
+    if (i >= 0 && i !== letterOf(d)) { bumpConf(clef, letterOf(d), i); contrast(clef, d, i); }
+    if (btn) btn.classList.add('bad'); padBtn(letterOf(d)).classList.add('ok'); q.res[q.idx] = 'bad';
+    if (accBtn(need)) { document.querySelectorAll('.accrow button').forEach((b) => b.className = ''); accBtn(need).className = 'ok'; }
     setTimeout(() => playNote(d), 200); buzz(60);
-    msg(`${i === -1 ? 'נגמר הזמן! ' : ''}זה היה ${nm(d)} (${sci(d)}) · ${placeText(clef, d)}${i >= 0 ? ` · בחרת ${NAMES[i]}` : ''}`, 'bad');
+    const why = accOf(d) === 3 ? ' · ♮ בקר מבטל: נקרא כרגיל' : accOf(d) && i === letterOf(d) ? ` · שימו לב לסימן ${ACC[accOf(d) - 1].sign}` : '';
+    msg(`${i === -1 ? 'נגמר הזמן! ' : ''}זה היה ${nm(d)} (${sci(d)}) · ${placeText(clef, d)}${why}${i >= 0 ? ` · בחרת ${ansName(i, pick)}` : ''}`, 'bad');
   }
   drawQ(); hud(); checkBadges({ ok: ok && !hinted, ms });
 
@@ -914,7 +1017,7 @@ function chainAfter(ok) {
   }
   if (q.idx < q.notes.length - 1) {
     q.idx++; G.qStart = performance.now(); G.locked = false; G.hinted = false;
-    document.querySelectorAll('.pad button').forEach((b) => b.className = '');
+    document.querySelectorAll('.pad button').forEach((b) => b.className = ''); setAcc(0);
     msg('', ''); drawQ(); hud();
     if (S.settings.autoplay) playNote(q.notes[q.idx], 0.7, 0.25);
     return;
@@ -1004,6 +1107,7 @@ function hint() {
   if (!G || G.locked || G.over || isLoc() || G.mode === 'sprint') return;
   const d = G.q.notes[G.q.idx]; G.hinted = true;
   const b = padBtn(letterOf(d)); b.classList.add('hintflash');
+  const ab = accBtn(accAns(d)); if (ab && accAns(d)) ab.classList.add('hintflash');
   msg('זה התו המסומן. רמז לא נספר כהצלחה.', '');
   track('hint', { mode: G.mode, clef: G.q.clef, note: sci(d) });
 }
@@ -1038,6 +1142,7 @@ const act = (a, v, el) => {
     case 'settings': openModal(settingsHTML()); break;
     case 'closeModal': closeModal(); render(); break;
     case 'ans': answer(Number(v)); break;
+    case 'acc': if (G && !G.locked && !isLoc()) setAcc(G.acc === Number(v) ? 0 : Number(v)); break;
     case 'confirm': locateConfirm(); break;
     case 'next': if (G && !$('next').hidden) { if (G.q && G.q.bonus) { G.q.bonus = false; leaveLoc(); } else nextQ(); } break;
     case 'hint': hint(); break;
@@ -1086,6 +1191,13 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'imp') { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) importJson(f); return; }
   const k = e.target.dataset && e.target.dataset.set; if (!k) return;
   const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  if (k === 'high') {
+    // keep open only the treble notes that were open before (leading part of the new path's outside-staff notes)
+    const was = new Set(openNotes('treble'));
+    HIGH = !!v; let e = 0;
+    for (const d of CL.treble.path.slice(ON_STAFF)) { if (was.has(d)) e++; else break; }
+    S.ext.treble = e; clampPath(S);
+  }
   S.settings[k] = (k === 'speed' || k === 'qtime') ? Number(v) : v; save();
   if (k === 'analytics') applyConsent();
   else track('setting_change', { key: k, value: String(v) });
@@ -1096,6 +1208,8 @@ document.addEventListener('keydown', (e) => {
   if (!G || e.metaKey || e.ctrlKey || e.altKey) return;
   const i = LETTERS.indexOf(e.key.toUpperCase());
   if (i >= 0 && e.key.length === 1) return answer(i);
+  const a = { '#': 1, '+': 1, '-': -1, '=': 0 }[e.key];
+  if (a != null && document.querySelector('.accrow')) return act('acc', String(a));
   if ((e.key === 'Enter' || e.key === ' ') && !$('ok').hidden) { e.preventDefault(); return locateConfirm(); }
   if ((e.key === 'Enter' || e.key === ' ') && !$('next').hidden) { e.preventDefault(); nextQ(); }
 });

@@ -7,6 +7,8 @@ Built for the bass clef first, with treble clef support too. No build step, no d
 
 - Bass clef, treble clef, or both, drawn on a real staff with ledger lines
 - **Learning path:** start with one note; fast correct answers unlock the next
+- Sharps, flats and naturals (naturals are there to confuse), each with its own setting: opened by the learning path after every note is at 90%, or switched on right away
+- High-notes mode for saxophone, flute, violin: the treble clef goes up to F6 and the notes above the staff open first
 - Chain mode, 60-second sprint, "find the note on the staff", free practice
 - Points, streak multiplier, levels, badges, per-question timer (optional limit)
 - Per-note accuracy and speed stats, daily streak

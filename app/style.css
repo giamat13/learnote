@@ -87,6 +87,16 @@ small { color: var(--muted); }
 .lb2 { font: 600 13px system-ui, Arial, sans-serif; fill: var(--muted); }
 .n.cur .nh { fill: var(--accent); } .n.cur .st { stroke: var(--accent); }
 .n.pend { opacity: .55; }
+.ac { stroke: var(--ink); stroke-width: 1.6; } .acb { stroke: var(--ink); stroke-width: 3.6; } .acf { fill: none; stroke: var(--ink); stroke-width: 2.4; }
+.n.cur .ac, .n.cur .acb, .n.cur .acf { stroke: var(--accent); }
+.n.ok .ac, .n.ok .acb, .n.ok .acf { stroke: var(--ok); }
+.n.bad .ac, .n.bad .acb, .n.bad .acf { stroke: var(--bad); }
+.accrow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.accrow button { background: var(--card); border: 1px solid var(--line); border-bottom-width: 3px; border-radius: 14px; min-height: 48px; font-size: 16px; font-weight: 700; box-shadow: var(--shadow); }
+.accrow button b { font-size: 22px; margin-inline-end: 4px; }
+.accrow button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.accrow button.ok { background: var(--ok-bg); border-color: var(--ok); color: inherit; }
+.accrow button.hintflash { outline: 3px solid var(--warm); }
 .n.ok .nh { fill: var(--ok); } .n.ok .st { stroke: var(--ok); } .n.ok .lb { fill: var(--ok); }
 .n.bad .nh { fill: var(--bad); } .n.bad .st { stroke: var(--bad); } .n.bad .lb { fill: var(--bad); }
 .n.ghost { opacity: .55; }
