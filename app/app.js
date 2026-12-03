@@ -297,6 +297,7 @@ const root = document.getElementById('root');
 const modalEl = document.getElementById('modal');
 let view = 'home';
 let statsTab = 'bass';
+let refClef = null; // clef(s) shown in the reference legend; null = follow the home selection
 let G = null;
 let deferredPrompt = null;
 let timer = null;
@@ -417,8 +418,29 @@ function homeHTML() {
   ${inst}`;
 }
 
+// legend: every note of a clef in ascending order, name + scientific name, tap to hear
+function legendHTML(c) {
+  const C = CL[c], PER = 6, ds = [];
+  for (let d = C.min; d <= C.max; d++) ds.push(d);
+  const rows = [];
+  for (let i = 0; i < ds.length; i += PER) rows.push(ds.slice(i, i + PER));
+  const svgs = rows.map((r) => {
+    const items = r.map((d, i) => {
+      const x = 110 + i * 52;
+      return { d, x, tap: true, cls: d >= C.bd && d <= C.bd + 8 ? '' : 'ext', label: `${nm(d)}<tspan class="lb2" x="${x}" dy="14">${sci(d)}</tspan>`, ly: 214 };
+    });
+    return `<div class="stage">${staffSVG(c, items, { vb: [0, 0, 400, 240] })}</div>`;
+  }).join('');
+  return `<div class="card ref"><h3>${C.name} · כל התווים</h3><p>מהנמוך לגבוה · לחצו על תו כדי לשמוע אותו</p>${svgs}</div>`;
+}
+
 function refHTML() {
-  const body = clefsShown().map((c) => {
+  const sel = refClef || S.clef;
+  const shown = sel === 'both' ? ['bass', 'treble'] : [sel];
+  const seg = [['bass', 'מפתח פה (בס)'], ['treble', 'מפתח סול'], ['both', 'שניהם']]
+    .map(([k, t]) => `<button class="${sel === k ? 'on' : ''}" data-act="refclef" data-v="${k}">${t}</button>`).join('');
+  const legend = shown.map(legendHTML).join('');
+  const body = shown.map((c) => {
     const C = CL[c], bd = C.bd;
     const group = (ds, vb) => {
       const step = Math.min(60, 270 / Math.max(ds.length - 1, 1));
@@ -438,7 +460,7 @@ function refHTML() {
       <b>מעל החמשה</b><p>קווי עזר</p><div class="stage">${group(highL, full)}</div></div>`;
   }).join('');
   return `<header class="top"><button class="ghost" data-act="home">‹ חזרה</button><h1>📖 מדריך תווים</h1><span style="width:60px"></span></header>
-    <p style="text-align:center;color:var(--muted)">לחצו על תו כדי לשמוע אותו</p>${body}`;
+    <div class="seg">${seg}</div>${legend}<h2 style="text-align:center;margin:20px 0 4px">פירוט לפי קווים ורווחים</h2>${body}`;
 }
 
 const MODE_NAME = { path: 'מסלול', chain: 'שרשרת', sprint: 'ספרינט', locate: 'מצא על החמשה', free: 'חופשי', weak: 'חיזוק' };
@@ -1009,7 +1031,8 @@ const act = (a, v, el) => {
     case 'home': closeModal(); go('home'); break;
     case 'clef': S.clef = v; save(); track('clef_select', { clef: v }); render(); break;
     case 'mode': startGame(v); break;
-    case 'ref': go('ref'); break;
+    case 'ref': refClef = null; go('ref'); break;
+    case 'refclef': refClef = v; track('ref_clef', { clef: v }); render(); break;
     case 'stats': go('stats'); break;
     case 'stab': statsTab = v; render(); break;
     case 'settings': openModal(settingsHTML()); break;

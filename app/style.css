@@ -84,6 +84,7 @@ small { color: var(--muted); }
 .nh { fill: var(--ink); }
 .st { stroke: var(--ink); stroke-width: 2.3; stroke-linecap: round; }
 .lb { font: 700 21px system-ui, "Noto Sans Hebrew", Arial, sans-serif; fill: var(--ink); }
+.lb2 { font: 600 13px system-ui, Arial, sans-serif; fill: var(--muted); }
 .n.cur .nh { fill: var(--accent); } .n.cur .st { stroke: var(--accent); }
 .n.pend { opacity: .55; }
 .n.ok .nh { fill: var(--ok); } .n.ok .st { stroke: var(--ok); } .n.ok .lb { fill: var(--ok); }

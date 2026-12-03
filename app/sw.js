@@ -1,4 +1,4 @@
-const V = 'learnote-v2';
+const V = 'learnote-v3';
 const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'glyphs.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
   ...['A1', 'C2', 'Ds2', 'Fs2', 'A2', 'C3', 'Ds3', 'Fs3', 'A3', 'C4', 'Ds4', 'Fs4', 'A4', 'C5', 'Ds5', 'Fs5', 'A5', 'C6'].map((n) => `piano/${n}.mp3`)];
 
