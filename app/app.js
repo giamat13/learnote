@@ -436,15 +436,28 @@ function award(ms, hinted) {
 }
 
 /* ============ screens ============ */
-const go = (v) => {
+// every screen has its own URL (/guide, /stats, /<mode>), so the browser back button and links work
+const show = (v) => {
   stopGame(); view = v; render(); window.scrollTo(0, 0);
   track('screen_view', { screen_name: v });
 };
+const BASE = new URL('./', document.currentScript.src).pathname; // the folder the app is served from
+const PAGE = { home: '', ref: 'guide', stats: 'stats' };
+const urlOf = (name) => BASE + name;
+const nameNow = () => location.pathname.slice(BASE.length).replace(/index\.html$/, '');
+const go = (v) => { if (nameNow() === PAGE[v]) show(v); else { history.pushState(null, '', urlOf(PAGE[v])); route(); } };
+function route() {
+  const n = nameNow();
+  if (MODE_NAME[n]) { if (!(G && view === 'game' && G.mode === n)) startGame(n); return; }
+  show(n === 'guide' ? 'ref' : n === 'stats' ? 'stats' : n === '' ? 'home' : 'nf');
+}
+window.addEventListener('popstate', route);
 
 const render = () => {
   if (view === 'home') root.innerHTML = homeHTML();
   else if (view === 'ref') root.innerHTML = refHTML();
   else if (view === 'stats') root.innerHTML = statsHTML();
+  else if (view === 'nf') root.innerHTML = notFoundHTML();
 };
 
 const clefsShown = () => (S.clef === 'both' ? ['bass', 'treble'] : [S.clef]);
@@ -557,6 +570,12 @@ function refHTML() {
     <details class="card ref all"><summary>כל התווים, אחד אחד</summary><div class="seg">${seg}</div>${shown.map(legendHTML).join('')}</details>`;
 }
 
+function notFoundHTML() {
+  return `<div class="nf"><div class="nf404"><span>4</span><span class="zero">𝄽</span><span>4</span></div>
+    <h2>הדף לא נמצא</h2><p style="color:var(--muted)">הכתובת הזו לא קיימת באפליקציה.</p>
+    <button class="primary" data-act="home">‹ חזרה לתרגול</button>
+    <button class="ghost" style="width:100%;margin-top:8px" data-act="ref">📖 מדריך התווים</button></div>`;
+}
 const MODE_NAME = { path: 'מסלול', chain: 'שרשרת', sprint: 'ספרינט', locate: 'מצא על החמשה', free: 'חופשי', weak: 'חיזוק' };
 const pct = (a, b) => (b ? Math.round(a / b * 100) : 0);
 const dayLabel = (k) => k.slice(8) + '/' + k.slice(5, 7);
@@ -734,6 +753,7 @@ function startGame(mode) {
   }
   S.pend = keep; G.rev = back.slice(0, 4).map((r, i) => ({ ...r, at: 2 + i * 2 })); S.pend = keep.concat(back.slice(4));
   view = 'game';
+  if (nameNow() !== mode) history.pushState(null, '', urlOf(mode));
   root.innerHTML = gameHTML();
   track('mode_start', { mode, clef: S.clef });
   qt = setInterval(() => {
@@ -1238,9 +1258,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 
 /* ============ boot ============ */
-render();
+route();
 track('app_open', { clef: S.clef, standalone: !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches) });
-track('screen_view', { screen_name: 'home' });
 
 // tiny hook for tests
 window.__learnote = { voice, sampled, PBUF, S: () => S, CL, letterOf, midiOf, sci };

@@ -184,3 +184,10 @@ select { font: inherit; background: var(--card); color: var(--ink); border: 1px 
 details.all summary { font-weight: 700; cursor: pointer; padding: 2px 0; }
 details.all[open] summary { margin-bottom: 10px; }
 details.all .card { box-shadow: none; padding: 8px 0; border: 0; }
+
+.nf { text-align: center; padding-top: 24px; }
+.nf404 { display: flex; justify-content: center; align-items: center; gap: 8px; direction: ltr; font-size: 96px; font-weight: 900; color: var(--accent); line-height: 1; }
+.nf404 .zero { font-size: 110px; color: var(--warm); display: inline-block; animation: nfsway 2.4s ease-in-out infinite; }
+@keyframes nfsway { 0%, 100% { transform: rotate(-12deg); } 50% { transform: rotate(12deg); } }
+.nf .card p { margin: 8px 0 0; color: var(--muted); font-size: 17px; }
+@media (prefers-reduced-motion: reduce) { .nf404 .zero { animation: none; } }
