@@ -23,22 +23,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check required files
-        run: |
-          for f in index.html app.js style.css sw.js manifest.webmanifest glyphs.js config.js; do
-            test -f "app/$f" || { echo "missing app/$f"; exit 1; }
-          done
-          node --check app/app.js
-          node --check app/sw.js
-
-      # Pages has no rewrite rules: unknown paths (/guide, /stats...) get 404.html, which is the app itself
-      - run: cp app/index.html app/404.html
-
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: app
+          path: redirect
 
       - id: deployment
         uses: actions/deploy-pages@v4

@@ -85,6 +85,14 @@ function clampPath(d) {
     d.path[c].done = d.path[c].n >= len;
   }
 }
+// one-time progress import from the old github.io domain (see redirect/index.html)
+try {
+  const m = /^#migrate=(.+)$/.exec(location.hash);
+  if (m) {
+    if (!localStorage.getItem(KEY)) { JSON.parse(decodeURIComponent(m[1])); localStorage.setItem(KEY, decodeURIComponent(m[1])); }
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+} catch (e) {}
 const load = () => {
   try {
     const j = JSON.parse(localStorage.getItem(KEY));

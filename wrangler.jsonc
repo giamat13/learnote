@@ -1,0 +1,9 @@
+{
+  "name": "learnote",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./app",
+    "not_found_handling": "single-page-application"
+  },
+  "routes": [{ "pattern": "learnote.giamat13.com", "custom_domain": true }]
+}

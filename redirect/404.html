@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Learnote moved</title>
+<meta http-equiv="refresh" content="3;url=https://learnote.giamat13.com/">
+<script>
+// Carry saved progress to the new origin (localStorage is per-domain), then leave.
+var h = '', p = location.pathname.replace(/^\/learnote\/?/, '');
+try { var d = localStorage.getItem('learnote.v1'); if (d) h = '#migrate=' + encodeURIComponent(d); } catch (e) {}
+location.replace('https://learnote.giamat13.com/' + p + location.search + h);
+</script>
+<p>האתר עבר ל-<a href="https://learnote.giamat13.com/">learnote.giamat13.com</a></p>
