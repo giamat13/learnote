@@ -52,7 +52,7 @@ const rangeOf = (clef, ext) => {
 /* ============ storage ============ */
 const KEY = 'learnote.v1';
 const DEF = () => ({
-  clef: 'bass',
+  clef: 'both',
   // accSharp / accFlat / accNat: 'path' (open when the learning path gets there), 'on' (now), 'off'
   settings: { sound: true, autoplay: false, analytics: true, hints: true, letters: false, range: 'extended', speed: 3, qtime: 0, accSharp: 'path', accFlat: 'path', accNat: 'path', high: false },
   accOpen: { bass: 0, treble: 0 }, // accidental stages the path has opened, in order: sharps, flats, naturals
@@ -349,16 +349,28 @@ function accSVG(a, x, y) {
   if (a === 2) return L(x - 4, y - 22, x - 4, y + 6, 'ac') + `<path class="acf" d="M${x - 4} ${y + 6} C${x + 9} ${y - 1} ${x + 8} ${y - 9} ${x - 4} ${y - 3}"/>`;
   return L(x - 4, y - 16, x - 4, y + 6, 'ac') + L(x + 4, y - 6, x + 4, y + 16, 'ac') + L(x - 4, y - 2, x + 4, y - 5, 'acb') + L(x - 4, y + 6, x + 4, y + 3, 'acb');
 }
-const staffSVG = (clef, items, o = {}) => {
-  const W = o.vb ? o.vb[2] : 400, H = o.h || 224, bd = CL[clef].bd, Y = (d) => BY - (d - bd) * STEP;
-  const vb = o.vb || [0, 0, W, H];
-  let s = `<svg class="staff${o.cls ? ' ' + o.cls : ''}" viewBox="${vb.join(' ')}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="חמשה">`;
+const staffInner = (clef, items, hits, W) => {
+  const bd = CL[clef].bd, Y = (d) => BY - (d - bd) * STEP;
+  let s = '';
   for (let i = 0; i < 5; i++) s += `<line class="sl" x1="6" x2="${W - 6}" y1="${BY - i * GAP}" y2="${BY - i * GAP}"/>`;
   s += `<line class="sl" x1="6" x2="6" y1="${BY - 4 * GAP}" y2="${BY}"/>`;
   s += clefGlyph(clef);
-  if (o.hits) for (const d of o.hits) s += `<circle class="guide" cx="${W - 12}" cy="${Y(d)}" r="2.5"/>`;
+  if (hits) for (const d of hits) s += `<circle class="guide" cx="${W - 12}" cy="${Y(d)}" r="2.5"/>`;
   for (const it of items) s += noteSVG(clef, it);
-  return s + '</svg>';
+  return s;
+};
+const staffSVG = (clef, items, o = {}) => {
+  const W = o.vb ? o.vb[2] : 400, H = o.h || 224, vb = o.vb || [0, 0, W, H];
+  return `<svg class="staff${o.cls ? ' ' + o.cls : ''}" viewBox="${vb.join(' ')}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="חמשה">${staffInner(clef, items, o.hits, W)}</svg>`;
+};
+// both clefs on one screen like a piano score: treble on top, bass below, joined by the barline. items = { treble: [...], bass: [...] }
+const GRAND = 158, GRAND_H = 400;
+const grandSVG = (items) => {
+  const top = HIGH ? 0 : 40, lab = (c, off) => (items[c] || []).map((it) => ({ ...it, ly: GRAND_H - 28 - off }));
+  return `<svg class="staff grand" viewBox="0 ${top} 400 ${GRAND_H - top}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="שתי חמשות">`
+    + staffInner('treble', lab('treble', 0), null, 400)
+    + `<g transform="translate(0 ${GRAND})">${staffInner('bass', lab('bass', GRAND), null, 400)}</g>`
+    + `<line class="sl" x1="6" x2="6" y1="${BY - 4 * GAP}" y2="${BY + GRAND}"/></svg>`;
 };
 
 /* ============ state ============ */
@@ -366,6 +378,7 @@ const root = document.getElementById('root');
 const modalEl = document.getElementById('modal');
 let view = 'home';
 let statsTab = 'bass';
+let cmpL = 0; // note name shown on both staves in the reference
 let refClef = null; // clef(s) shown in the reference legend; null = follow the home selection
 let G = null;
 let deferredPrompt = null;
@@ -515,33 +528,33 @@ function legendHTML(c) {
   return `<div class="card ref"><h3>${C.name} · כל התווים</h3><p>מהנמוך לגבוה · לחצו על תו כדי לשמוע אותו</p>${svgs}</div>`;
 }
 
+// hero: one note name on both staves at once; the same pitch sits at the same x, so C4 lines up between the clefs
+function compareHTML() {
+  const btns = NAMES.map((n, i) => `<button class="${cmpL === i ? 'on' : ''}" data-act="cmp" data-v="${i}"><b>${n}</b><small>${LETTERS[i]}</small></button>`).join('');
+  const items = (c) => { const a = []; for (let d = CL[c].min; d <= CL[c].max; d++) if (letterOf(d) === cmpL) { const x = 70 + (octaveOf(d) - 2) * 75; a.push({ d, x, tap: true, label: `${nm(d)}<tspan class="lb2" x="${x}" dy="14">${sci(d)}</tspan>` }); } return a; };
+  const mid = cmpL === 0 ? '<p class="refnote">דו מרכזי (C4) הוא אותו צליל בשתי החמשות: קו עזר מתחת לסול ומעל לפה.</p>' : '';
+  return `<div class="card ref hero"><h3>איפה ${NAMES[cmpL]} בשתי החמשות?</h3>
+    <div class="letters" dir="rtl">${btns}</div>
+    <div class="stage">${grandSVG({ treble: items('treble'), bass: items('bass') })}</div>${mid}
+    <p class="refnote">סול למעלה, פה למטה · לחצו על תו כדי לשמוע</p></div>`;
+}
+
+const chips = (t) => t.split(' · ').map((x) => `<i>${x}</i>`).join('');
+// lines and spaces, bottom to top, for both clefs side by side
+function linesHTML() {
+  const col = (c) => `<div><h4>${CL[c].name}</h4><small>${CL[c].hand}</small>
+    <b>קווים ↑</b><div class="chips">${chips(CL[c].lines)}</div><b>רווחים ↑</b><div class="chips">${chips(CL[c].spaces)}</div></div>`;
+  return `<div class="card ref"><h3>קווים ורווחים (מלמטה למעלה)</h3><div class="cols">${col('treble')}${col('bass')}</div></div>`;
+}
+
 function refHTML() {
   const sel = refClef || S.clef;
-  const shown = sel === 'both' ? ['bass', 'treble'] : [sel];
-  const seg = [['bass', 'מפתח פה (בס)'], ['treble', 'מפתח סול'], ['both', 'שניהם']]
+  const shown = sel === 'both' ? ['treble', 'bass'] : [sel];
+  const seg = [['both', 'שניהם'], ['treble', 'מפתח סול'], ['bass', 'מפתח פה']]
     .map(([k, t]) => `<button class="${sel === k ? 'on' : ''}" data-act="refclef" data-v="${k}">${t}</button>`).join('');
-  const legend = shown.map(legendHTML).join('');
-  const body = shown.map((c) => {
-    const C = CL[c], bd = C.bd;
-    const group = (ds, vb) => {
-      const step = Math.min(60, 270 / Math.max(ds.length - 1, 1));
-      const items = ds.map((d, i) => ({ d, x: 110 + i * step, tap: true, label: nm(d), ly: vb[1] + vb[3] - 8 }));
-      return staffSVG(c, items, { vb });
-    };
-    const lines = [0, 2, 4, 6, 8].map((k) => bd + k), spaces = [1, 3, 5, 7].map((k) => bd + k);
-    const ledgers = [];
-    for (let d = C.min; d < bd; d++) ledgers.push(d);
-    for (let d = bd + 9; d <= C.max; d++) ledgers.push(d);
-    const lowL = ledgers.filter((d) => d < bd), highL = ledgers.filter((d) => d > bd);
-    const full = [0, 0, 400, 224], crop = [0, 30, 400, 186];
-    return `<div class="card ref"><h3>${C.name}</h3><p>${C.hand}</p>
-      <b>קווים (מלמטה למעלה)</b><p>${C.lines}</p><div class="stage">${group(lines, crop)}</div>
-      <b>רווחים (מלמטה למעלה)</b><p>${C.spaces}</p><div class="stage">${group(spaces, crop)}</div>
-      <b>מתחת לחמשה</b><p>קווי עזר</p><div class="stage">${group(lowL, full)}</div>
-      <b>מעל החמשה</b><p>קווי עזר</p><div class="stage">${group(highL, full)}</div></div>`;
-  }).join('');
   return `<header class="top"><button class="ghost" data-act="home">‹ חזרה</button><h1>📖 מדריך תווים</h1><span style="width:60px"></span></header>
-    <div class="seg">${seg}</div>${legend}<h2 style="text-align:center;margin:20px 0 4px">פירוט לפי קווים ורווחים</h2>${body}`;
+    ${compareHTML()}${linesHTML()}
+    <details class="card ref all"><summary>כל התווים, אחד אחד</summary><div class="seg">${seg}</div>${shown.map(legendHTML).join('')}</details>`;
 }
 
 const MODE_NAME = { path: 'מסלול', chain: 'שרשרת', sprint: 'ספרינט', locate: 'מצא על החמשה', free: 'חופשי', weak: 'חיזוק' };
@@ -871,7 +884,7 @@ function drawQ() {
     cls: q.res[i] || (i === q.idx ? 'cur' : 'pend'),
     label: q.res[i] ? NAMES[letterOf(d)] + (accOf(d) ? ACC[accOf(d) - 1].sign : '') : '',
   }));
-  $('stage').innerHTML = staffSVG(q.clef, items);
+  $('stage').innerHTML = S.clef === 'both' ? grandSVG({ [q.clef]: items }) : staffSVG(q.clef, items);
   if (G.mode === 'path') $('prompt').innerHTML = `${CL[q.clef].name} · תו ${S.path[q.clef].n} מתוך ${CL[q.clef].path.length}${gateLine(q.clef)}`;
   else if (G.mode === 'chain') $('prompt').innerHTML = `שרשרת של <b>${G.k}</b> · מה התו ה-${q.idx + 1}?`;
   if (G.mode === 'path' && q.chain) $('prompt').innerHTML = `${q.rev ? '🔁 ' : ''}🔗 שרשרת של <b>${q.notes.length}</b> · מה התו ה-${q.idx + 1}?`;
@@ -1136,6 +1149,7 @@ const act = (a, v, el) => {
     case 'clef': S.clef = v; save(); track('clef_select', { clef: v }); render(); break;
     case 'mode': startGame(v); break;
     case 'ref': refClef = null; go('ref'); break;
+    case 'cmp': cmpL = Number(v); track('ref_compare', { note: LETTERS[cmpL] }); render(); break;
     case 'refclef': refClef = v; track('ref_clef', { clef: v }); render(); break;
     case 'stats': go('stats'); break;
     case 'stab': statsTab = v; render(); break;
